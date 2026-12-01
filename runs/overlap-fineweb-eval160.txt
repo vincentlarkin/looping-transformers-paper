@@ -1,0 +1,3 @@
+val: 198 distinct chunks, 160658 distinct 13-grams; train: 1493M tokens
+exact    1.01% of val chunks appear verbatim in train
+ngram    2.97% of val 13-grams appear in train

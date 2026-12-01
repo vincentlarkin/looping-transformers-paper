@@ -1,0 +1,6 @@
+# Versions the study ran with. torch 2.15.0 was the CUDA 13.2 build (cu132).
+torch==2.15.0
+numpy==2.5.5
+tiktoken==0.14.0
+pyarrow==26.0.1
+matplotlib==3.11.2

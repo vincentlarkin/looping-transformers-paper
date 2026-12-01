@@ -1,0 +1,9 @@
+.venv/
+data/
+__pycache__/
+*.pt
+runs/*/pid
+runs/*/stdout.log
+# analyze.py also writes LaTeX tables and PDF figures; only the PNGs are kept
+results/*.tex
+results/figures/*.pdf
