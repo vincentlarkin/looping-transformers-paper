@@ -119,11 +119,15 @@ stream, three seeds per condition. B is a plain looped model, without input inje
   tables and figures. `src/loop_probe.py`, `src/check_overlap.py` and
   `src/final_eval.py` are the extra checks. `src/fineweb_windows.py` scores each
   FineWeb-Edu evaluation window at the start and end of every continual run.
+  `src/check_numbers.py` checks that the paper states no result typed by hand.
 - `runs/<run>/config.json` and `runs/<run>/log.jsonl`: settings and full
   training and evaluation logs of every run (pretraining `A-s0` … `C-s2`, rate
   checks `lr-*`, continual runs `cl-*`). `runs/analysis.json` holds every
   metric. `runs/loop-B-s*.json` and `runs/overlap-*.txt` are the loop-probe and
   overlap results, and `runs/*/fineweb160.json` the per-window losses.
+  `runs/temporalwiki-clean-stats.json` holds the counts from the data build, and
+  `runs/optim-test-carry` and `runs/optim-test-fresh` are the short test of
+  carrying the optimizer state over against restarting it.
 - `results/figures/`: the figures above.
 - Model checkpoints are not included here.
 

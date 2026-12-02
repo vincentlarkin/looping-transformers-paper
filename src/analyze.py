@@ -72,8 +72,8 @@ LABEL_OFFSET = {("A", 1e-4): (6, -13), ("A", 3e-4): (3, 7), ("A", 6e-4): (5, 6),
 
 
 def short_rate(lr):
-    m, e = f"{lr:.0e}".split("e")
-    return f"{m}e{int(e)}"
+    m, e = f"{lr:.1e}".split("e")
+    return f"{m.removesuffix('.0')}e{int(e)}"
 METRICS = ["pretrain_val", "fineweb_rise", "fineweb_rise_m3", "fineweb_end_m3", "fineweb_end",
            "late_rise", "rewarm_share", "wiki_end", "wiki_start", "wiki_learning", "month_forgetting", "month_specific",
            "probe_unchanged", "probe_changed_gain"]
@@ -140,6 +140,9 @@ def run_metrics(path):
         "month_forgetting": st.mean(last[f"val_{m}"] - at_month(ev, i + 1, spm)[f"val_{m}"]
                                     for i, m in enumerate(months[:-1])),
         "probe_unchanged": st.mean(unchanged), "probe_changed_gain": st.mean(changed),
+        "probe_changed_by_month": changed,
+        "probe_range": [min(v for r in ev for k, v in r.items() if k.startswith("probe_")),
+                        max(v for r in ev for k, v in r.items() if k.startswith("probe_"))],
         "resid_rms_end": last.get("resid_rms"),
         "window_rise": window_rise(path, os.path.join(os.path.dirname(path), os.path.basename(c["init"]))),
         "curve": [{"months_done": r["step"] / spm, "val_fineweb": r["val_fineweb"], "wiki": wiki(r, months)}
@@ -360,7 +363,8 @@ def paired(rows, a, b, lr_a=MAIN_LR, lr_b=MAIN_LR, key="fineweb_rise", replay=0.
 
 
 def tex_rate(lr):
-    m, e = f"{lr:.0e}".split("e")
+    m, e = f"{lr:.1e}".split("e")
+    m = m.removesuffix(".0")
     return f"10^{{{int(e)}}}" if m == "1" else f"{m}\\times10^{{{int(e)}}}"
 
 
@@ -428,9 +432,9 @@ def signed(v):
     return "0.00" if t in ("+0.00", "-0.00") else t
 
 
-def numbers(rows, summary, out, runs_dir):
+def numbers(rows, summary, out, runs_dir, extra=None):
     """LaTeX macros for every number the text quotes, so text and data stay in step."""
-    macros = {}
+    macros = dict(extra or {})
     lr_word = {1e-4: "Low", 3e-4: "Main", 6e-4: "Quarter", 1e-3: "High"}
     for k, s in summary.items():
         word = next((w for lr, w in lr_word.items() if math.isclose(lr, s["lr"])), None)
@@ -562,6 +566,85 @@ def numbers(rows, summary, out, runs_dir):
     return macros
 
 
+WORD = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight"}
+
+
+def span(vals, digits=2):
+    """'lo--hi' (en dash), or a single value when both round the same."""
+    lo, hi = f"{min(vals):.{digits}f}", f"{max(vals):.{digits}f}"
+    return lo if lo == hi else f"{lo}\\textendash{{}}{hi}"
+
+
+def extra_macros(runs_dir, rows, summary):
+    """Macros for the numbers that come from files other than the continual-run logs: the
+    pretraining configs, the rate check, the dataset counts, the overlap and loop checks and the
+    optimizer test. Every result the paper states is then produced here."""
+    m = {}
+    J = lambda *p: json.load(open(os.path.join(runs_dir, *p)))
+    # Model sizes and pretraining rates, from the pretraining runs' own configs
+    for arm in "ABC":
+        c = J(f"{arm}-s0", "config.json")
+        m[f"Params{arm}"] = f"{c['params'] / 1e6:.1f}M"
+        m[f"NonEmb{arm}"] = f"{c['non_embedding_params'] / 1e6:.1f}M"
+        m[f"PretrainLr{arm}"] = f"${tex_rate(c['lr'])}$"
+        if arm == "A":
+            emb = c["params"] - c["non_embedding_params"]
+            m["EmbA"] = f"{emb / 1e6:.1f}M"
+            m["EmbShareA"] = f"{100 * emb / c['params']:.0f}"
+    # TemporalWiki split: tokens per month and what the near-copy filter removed
+    # (prepare_temporalwiki.py writes stats.json; a copy is kept in runs/)
+    tw = J("temporalwiki-clean-stats.json")
+    months = sorted(k for k in tw if k.isdigit())
+    train = [tw[k]["train_tokens"] for k in months]
+    val = [tw[k]["val_tokens"] for k in months]
+    near = [tw[k]["train_tokens_dropped_as_val_near_duplicates"] for k in months]
+    m["TrainTokRange"] = f"{min(train) / 1e6:.0f}M\\textendash{{}}{max(train) / 1e6:.0f}M"
+    m["ValTokRange"] = f"{min(val) / 1e6:.1f}M\\textendash{{}}{max(val) / 1e6:.1f}M"
+    m["NearDupShare"] = span([100 * n / (t + n) for n, t in zip(near, train)], 0)
+    # Overlap of each held-out set with its training data (check_overlap.py)
+    for name, tag in (("clean", "Clean"), ("fineweb", "Fine")):
+        txt = open(os.path.join(runs_dir, f"overlap-{name}-eval160.txt")).read()
+        exact = float(txt.split("exact")[1].split("%")[0])
+        ngram = float(txt.split("ngram")[1].split("%")[0])
+        m[f"Overlap{tag}Exact"], m[f"Overlap{tag}Ngram"] = f"{exact:.1f}", f"{ngram:.1f}"
+        if name == "clean" and exact != 0:
+            print(f"WARNING: {exact}% of held-out chunks appear verbatim in training; the text says none")
+    # Loop probe (loop_probe.py): loss and residual RMS after each full pass, over B's seeds
+    probes = [J(f) for f in sorted(os.listdir(runs_dir)) if f.startswith("loop-B-s") and f.endswith(".json")]
+    for k in (1, 2, 3, 4, 5, 8):
+        ends = [max((r for r in p["rows"] if r["pass"] == k), key=lambda r: r["block"]) for p in probes]
+        m[f"LoopLoss{WORD[k].capitalize()}"] = span([r["loss"] for r in ends])
+        if k in (1, 4):
+            m[f"LoopRms{WORD[k].capitalize()}"] = f"{st.mean(r['resid_rms'] for r in ends):.2f}"
+    m["LoopWindows"] = str(probes[0]["windows"])
+    # Optimizer test: one short month from B-s0, AdamW state carried over vs restarted
+    def test(name):
+        ev = evals(os.path.join(runs_dir, f"optim-test-{name}"))
+        return ev, json.load(open(os.path.join(runs_dir, f"optim-test-{name}", "config.json")))
+    (carry, cfg), (fresh, _) = test("carry"), test("fresh")
+    peak = max(fresh, key=lambda r: r["val_fineweb"])
+    m["OptStart"] = f"{fresh[0]['val_fineweb']:.2f}"
+    m["OptFreshPeak"] = f"{peak['val_fineweb']:.2f}"
+    m["OptFreshPeakSteps"] = WORD[peak["step"]]
+    m["OptFreshEnd"] = f"{fresh[-1]['val_fineweb']:.2f}"
+    m["OptCarryEnd"] = f"{carry[-1]['val_fineweb']:.2f}"
+    m["OptSteps"] = WORD[cfg["tokens_per_month"] // cfg["batch_tokens"]]
+    m["OptWarmup"] = WORD[cfg["warmup"]]
+    # Rounded comparisons the text makes in words
+    main = {a: summary[f"{a}|lr{MAIN_LR:g}|rp0"] for a in "ABC"}
+    m["CStartsLower"] = f"{st.mean([main['B']['pretrain_val']['mean'] - main['C']['pretrain_val']['mean'], main['B']['wiki_start']['mean'] - main['C']['wiki_start']['mean']]):.1f}"
+    m["PretrainGainBA"] = f"{main['A']['pretrain_val']['mean'] - main['B']['pretrain_val']['mean']:.2f}"
+    rep = [v["fineweb_rise"]["mean"] for v in summary.values() if v["replay"] == CL_REPLAY_FIG]
+    m["ReplayAbout"] = f"{st.mean(rep):.1f}"
+    m["LateThreshold"] = f"{LATE_RISE:.2f}"
+    # Fact probes (appendix): range of every probe loss, and the drop on a month's changed facts
+    m["ProbeLo"] = f"{min(r['probe_range'][0] for r in rows):.1f}"
+    m["ProbeHi"] = f"{max(r['probe_range'][1] for r in rows):.1f}"
+    m["ProbeGainMax"] = f"{max(v['probe_changed_gain']['mean'] for v in summary.values()):.2f}"
+    m["ProbeSwing"] = f"{max(abs(g) for r in rows for g in r['probe_changed_by_month']):.2f}"
+    return m
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--runs", default="runs")
@@ -583,12 +666,12 @@ def main():
         figures(rows, a.out)
         tables(summary, a.out)
         matchings(rows, a.out)
-        macros = numbers(rows, summary, a.out, a.runs)
+        macros = numbers(rows, summary, a.out, a.runs, extra_macros(a.runs, rows, summary))
         for name in ("BminusA", "CminusB", "CminusA"):
             if f"Diff{name}" in macros:
                 print(f"paired {name} at 3e-4: {macros[f'Diff{name}']}")
     with open(os.path.join(a.runs, "analysis.json"), "w") as f:
-        json.dump({"runs": [{k: v for k, v in r.items() if k not in ("curve", "window_rise")}
+        json.dump({"runs": [{k: v for k, v in r.items() if k not in ("curve", "window_rise", "probe_changed_by_month")}
                             | ({"window_rise_median": st.median(r["window_rise"])} if r.get("window_rise") else {})
                             for r in rows], "summary": summary},
                   f, indent=2)

@@ -1,0 +1,153 @@
+{
+  "0809": {
+    "chunks": 808867,
+    "article_starts": 389465,
+    "titles": 366867,
+    "held_out_titles": 2906,
+    "largest_title_groups": [
+      [
+        "FBiH).",
+        7368
+      ],
+      [
+        "\"",
+        7318
+      ],
+      [
+        "BiH).",
+        5307
+      ],
+      [
+        "RS).",
+        5035
+      ],
+      [
+        "H).",
+        4129
+      ]
+    ],
+    "val_chunks": 5192,
+    "val_tokens": 1657565,
+    "train_chunks": 703120,
+    "train_tokens": 238952887,
+    "train_chunks_dropped_as_val_duplicates": 290,
+    "train_chunks_dropped_as_val_near_duplicates": 100103,
+    "train_tokens_dropped_as_val_near_duplicates": 47000330
+  },
+  "0910": {
+    "chunks": 806485,
+    "article_starts": 383401,
+    "titles": 360675,
+    "held_out_titles": 2808,
+    "largest_title_groups": [
+      [
+        "\"",
+        7885
+      ],
+      [
+        "FBiH).",
+        7368
+      ],
+      [
+        "BiH).",
+        5307
+      ],
+      [
+        "RS).",
+        5035
+      ],
+      [
+        "H).",
+        4126
+      ]
+    ],
+    "val_chunks": 3399,
+    "val_tokens": 944588,
+    "train_chunks": 699509,
+    "train_tokens": 239261450,
+    "train_chunks_dropped_as_val_duplicates": 344,
+    "train_chunks_dropped_as_val_near_duplicates": 100935,
+    "train_tokens_dropped_as_val_near_duplicates": 47322717
+  },
+  "1011": {
+    "chunks": 809383,
+    "article_starts": 389791,
+    "titles": 368072,
+    "held_out_titles": 2917,
+    "largest_title_groups": [
+      [
+        "BiH).",
+        8420
+      ],
+      [
+        "FBiH).",
+        7155
+      ],
+      [
+        "\"",
+        7034
+      ],
+      [
+        "RS).",
+        3520
+      ],
+      [
+        "\".",
+        3011
+      ]
+    ],
+    "val_chunks": 3089,
+    "val_tokens": 742033,
+    "train_chunks": 704728,
+    "train_tokens": 238130452,
+    "train_chunks_dropped_as_val_duplicates": 342,
+    "train_chunks_dropped_as_val_near_duplicates": 98751,
+    "train_tokens_dropped_as_val_near_duplicates": 46227747
+  },
+  "1112": {
+    "chunks": 896218,
+    "article_starts": 460638,
+    "titles": 439224,
+    "held_out_titles": 3451,
+    "largest_title_groups": [
+      [
+        "\"",
+        7055
+      ],
+      [
+        "FBiH).",
+        6691
+      ],
+      [
+        "RS).",
+        5228
+      ],
+      [
+        "H).",
+        5194
+      ],
+      [
+        "BiH).",
+        4674
+      ]
+    ],
+    "val_chunks": 3404,
+    "val_tokens": 710380,
+    "train_chunks": 790470,
+    "train_tokens": 256381153,
+    "train_chunks_dropped_as_val_duplicates": 340,
+    "train_chunks_dropped_as_val_near_duplicates": 99195,
+    "train_tokens_dropped_as_val_near_duplicates": 46248875
+  },
+  "settings": {
+    "raw_dir": "data/temporalwiki-raw",
+    "out_dir": "data/temporalwiki-clean",
+    "holdout_per_mille": 8,
+    "max_group": 500,
+    "near_dup": 0.25,
+    "ngram": 13,
+    "min_val_tokens": 200000,
+    "threads": 4,
+    "seed": 1234
+  }
+}
