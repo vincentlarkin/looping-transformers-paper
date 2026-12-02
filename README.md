@@ -52,20 +52,34 @@ twice the rate of B and C, so 3e-4 is only an eighth of its peak.
 | B: looped, 3 layers × 4 | 3e-4 | 0.749 ± 0.044 | 0.830 ± 0.130 | 0.607 ± 0.003 |
 | C: dense, 12 layers | 3e-4 | 0.836 ± 0.022 | 0.984 ± 0.144 | 0.545 ± 0.003 |
 
-- At the same continual rate, forgetting after three months orders A < B < C in
-  every seed.
-- B learns the most at every rate. At 1e-4 (seed 0) it learns as much as A does
-  at 3e-4 and forgets less.
-- With each arm at a quarter of its own pretraining rate, B forgets no more than
-  A after three months in any seed, and learns more in every seed.
-- In two runs (B seed 1, C seed 0) FineWeb-Edu loss rose a further 0.2–0.3 in
-  the second half of the last month, with no loss spike or skipped step. That
-  rise is most of the seed spread at four months, so three-month numbers are
-  reported alongside.
-- Replaying 25% FineWeb-Edu data cuts forgetting to about 0.1 in all three arms
-  (seed 0) without reducing learning.
+- At the same continual rate, B forgets more than A in 12 of 12 paired runs
+  (three seeds at each of three rates, and with replay), and learns more in
+  12 of 12.
+- At 1e-4, B learns as much as A does at 3e-4 and forgets 0.13 less, in each of
+  the three seeds.
+- With each arm at a quarter of its own pretraining rate, B forgets about as
+  much as A (0.83 against 0.82 after four months) and learns more in every seed.
+- B and C have no consistent order by rise: C rises more in 6 of 12 paired runs.
+  C starts 0.2 lower and ends with the lower FineWeb-Edu loss in 10 of 12 and
+  the lower Wikipedia loss in 12 of 12.
+- In some B runs (2 of 9) and C runs (4 of 9), never in A, FineWeb-Edu loss rose
+  again by 0.06–0.29 in the second half of the last month, with no loss spike or
+  skipped step. Three-month numbers are reported alongside for that reason.
+- Replaying 25% FineWeb-Edu data removes 85–91% of the forgetting in every run,
+  and learning goes up slightly in all 9.
 - Earlier Wikipedia months are not forgotten: their loss keeps falling while
   later months are trained.
+
+A against B under each way of matching their continual rates (means over three
+seeds):
+
+| Matching | A rate | B rate | A forgetting, 3 / 4 months | B forgetting, 3 / 4 months | Learning, A / B | B − A forgetting, 4 months, by seed |
+|---|---|---|---|---|---|---|
+| Same rate | 1e-4 | 1e-4 | 0.39 / 0.45 | 0.48 / 0.54 | 0.54 / 0.58 | +0.09, +0.08, +0.09 |
+| Same rate (also each arm's best-learning rate) | 3e-4 | 3e-4 | 0.63 / 0.67 | 0.75 / 0.83 | 0.58 / 0.61 | +0.10, +0.31, +0.09 |
+| Same rate | 1e-3 | 1e-3 | 0.92 / 0.95 | 1.11 / 1.17 | 0.53 / 0.56 | +0.25, +0.27, +0.15 |
+| Same fraction (1/4) of own pretraining peak | 6e-4 | 3e-4 | 0.79 / 0.82 | 0.75 / 0.83 | 0.56 / 0.61 | −0.04, +0.13, −0.06 |
+| Same learning | 3e-4 | 1e-4 | 0.63 / 0.67 | 0.48 / 0.54 | 0.58 / 0.58 | −0.13, −0.13, −0.13 |
 
 ![Loss curves](results/figures/curves.png)
 
@@ -75,25 +89,24 @@ twice the rate of B and C, so 3e-4 is only an eighth of its peak.
 
 All conditions:
 
-| Arm | Peak rate | Rate / pretraining peak | Replay | Seeds | Forgetting, 3 months | Forgetting, 4 months | Learning, 4 months |
-|---|---|---|---|---|---|---|---|
-| A | 1e-4 | 1/24 | 0 | 1 | 0.381 | 0.440 | 0.553 |
-| A | 3e-4 | 1/8 | 0 | 3 | 0.627 ± 0.004 | 0.667 ± 0.005 | 0.576 ± 0.009 |
-| A | 6e-4 | 1/4 | 0 | 3 | 0.788 ± 0.015 | 0.820 ± 0.026 | 0.561 ± 0.009 |
-| A | 1e-3 | 0.42 | 0 | 1 | 0.895 | 0.901 | 0.544 |
-| A | 3e-4 | 1/8 | 0.25 | 1 | 0.092 | 0.095 | 0.592 |
-| B | 1e-4 | 1/12 | 0 | 1 | 0.469 | 0.533 | 0.585 |
-| B | 3e-4 | 1/4 | 0 | 3 | 0.749 ± 0.044 | 0.830 ± 0.130 | 0.607 ± 0.003 |
-| B | 1e-3 | 0.83 | 0 | 1 | 1.076 | 1.149 | 0.576 |
-| B | 3e-4 | 1/4 | 0.25 | 1 | 0.110 | 0.112 | 0.623 |
-| C | 1e-4 | 1/12 | 0 | 1 | 0.473 | 0.547 | 0.538 |
-| C | 3e-4 | 1/4 | 0 | 3 | 0.836 ± 0.022 | 0.984 ± 0.144 | 0.545 ± 0.003 |
-| C | 1e-3 | 0.83 | 0 | 1 | 1.028 | 1.035 | 0.480 |
-| C | 3e-4 | 1/4 | 0.25 | 1 | 0.102 | 0.101 | 0.565 |
+| Arm | Peak rate | Rate / pretraining peak | Replay | Forgetting, 3 months | Forgetting, 4 months | Learning, 4 months |
+|---|---|---|---|---|---|---|
+| A | 1e-4 | 1/24 | 0 | 0.388 ± 0.008 | 0.450 ± 0.010 | 0.545 ± 0.008 |
+| A | 3e-4 | 1/8 | 0 | 0.627 ± 0.004 | 0.667 ± 0.005 | 0.576 ± 0.009 |
+| A | 6e-4 | 1/4 | 0 | 0.788 ± 0.015 | 0.820 ± 0.026 | 0.561 ± 0.009 |
+| A | 1e-3 | 0.42 | 0 | 0.925 ± 0.040 | 0.950 ± 0.056 | 0.531 ± 0.011 |
+| A | 3e-4 | 1/8 | 0.25 | 0.091 ± 0.001 | 0.094 ± 0.001 | 0.584 ± 0.007 |
+| B | 1e-4 | 1/12 | 0 | 0.476 ± 0.006 | 0.538 ± 0.005 | 0.583 ± 0.004 |
+| B | 3e-4 | 1/4 | 0 | 0.749 ± 0.044 | 0.830 ± 0.130 | 0.607 ± 0.003 |
+| B | 1e-3 | 0.83 | 0 | 1.106 ± 0.085 | 1.173 ± 0.103 | 0.563 ± 0.012 |
+| B | 3e-4 | 1/4 | 0.25 | 0.110 ± 0.001 | 0.110 ± 0.001 | 0.620 ± 0.003 |
+| C | 1e-4 | 1/12 | 0 | 0.487 ± 0.012 | 0.561 ± 0.016 | 0.543 ± 0.005 |
+| C | 3e-4 | 1/4 | 0 | 0.836 ± 0.022 | 0.984 ± 0.144 | 0.545 ± 0.003 |
+| C | 1e-3 | 0.83 | 0 | 1.175 ± 0.161 | 1.140 ± 0.146 | 0.479 ± 0.002 |
+| C | 3e-4 | 1/4 | 0.25 | 0.101 ± 0.000 | 0.102 ± 0.001 | 0.572 ± 0.007 |
 
 The study is small: 60–124M parameters, 1B pretraining tokens, one continual
-stream, three seeds for the main condition and one for the rate sweep and
-replay. B is a plain looped model, without input injection or residual scaling.
+stream, three seeds per condition. B is a plain looped model, without input injection or residual scaling.
 
 ## Repository
 
@@ -104,19 +117,21 @@ replay. B is a plain looped model, without input injection or residual scaling.
   `src/run_continual.sh` start single runs.
 - `src/analyze.py`: computes every reported number from the logs and writes the
   tables and figures. `src/loop_probe.py`, `src/check_overlap.py` and
-  `src/final_eval.py` are the extra checks.
+  `src/final_eval.py` are the extra checks. `src/fineweb_windows.py` scores each
+  FineWeb-Edu evaluation window at the start and end of every continual run.
 - `runs/<run>/config.json` and `runs/<run>/log.jsonl`: settings and full
   training and evaluation logs of every run (pretraining `A-s0` … `C-s2`, rate
   checks `lr-*`, continual runs `cl-*`). `runs/analysis.json` holds every
   metric. `runs/loop-B-s*.json` and `runs/overlap-*.txt` are the loop-probe and
-  overlap results.
+  overlap results, and `runs/*/fineweb160.json` the per-window losses.
 - `results/figures/`: the figures above.
 - Model checkpoints are not included here.
 
 ## Reproducing
 
 Python 3, one CUDA GPU (runs used an 8 GB RTX 2080 Super with fp16 and
-`torch.compile`, about 4.5 GPU-days in total).
+`torch.compile`; the training steps of the reported runs took about 5.3
+GPU-days, not counting evaluation).
 
 ```
 python -m venv .venv && .venv/bin/pip install -r requirements.txt

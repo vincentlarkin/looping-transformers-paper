@@ -26,6 +26,8 @@ Order (seed 0 end to end first, so a complete first result comes early):
 5. Matched relative rate: arm A at a quarter of its own pretraining peak (6e-4),
    seeds 0-2. Arms B and C peak at 1.2e-3, so their 3e-4 runs are already at a
    quarter; A peaks at 2.4e-3, so its 3e-4 runs are at an eighth.
+6. Seeds 1 and 2 for the conditions that had only seed 0: lr 1e-4, then replay
+   0.25 at 3e-4, then lr 1e-3.
 
 A finished run directory made with other settings is moved aside to
 runs/old-<name>-lr<rate>, never overwritten. Progress goes to runs/queue.log
@@ -289,6 +291,14 @@ def main():
             rel = choice[arm]["lr_full"] * CL_REL
             if not math.isclose(rel, CL_MAIN):
                 continual(arm, seed, rel)
+    log("relative-rate runs finished")
+
+    # Stage 6 (added after review): seeds 1 and 2 for every seed-0-only condition,
+    # most important first, so the rate sweep and replay rest on three seeds.
+    for lr, replay in ((CL_LRS[0], 0.0), (CL_MAIN, CL_REPLAY), (CL_LRS[1], 0.0)):
+        for seed in (1, 2):
+            for arm in ARMS:
+                continual(arm, seed, lr, replay)
     log("all runs finished")
 
 

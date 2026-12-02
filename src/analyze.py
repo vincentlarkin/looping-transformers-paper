@@ -3,10 +3,13 @@
     usage: python -I src/analyze.py [--runs runs] [--out paper]
 
 Reads every finished runs/cl-* continual run (runs/olddata-cl-* are skipped),
-then writes:
+and the per-window losses src/fineweb_windows.py left in runs/*/fineweb160.json
+if they are there, then writes:
   <out>/figures/*.pdf     figures for the paper (PNG copies alongside)
   <out>/results.tex       LaTeX table of the main condition, mean ± sd over seeds
   <out>/sweep.tex         LaTeX table of every condition
+  <out>/ends.tex          LaTeX table of the losses at the end, main condition
+  <out>/matchings.tex     LaTeX table of A against B under each way of matching their rates
   <out>/numbers.tex       \\newcommand macros for numbers quoted in the text
   <runs>/analysis.json    every metric for every run, and the per-condition means
 
@@ -16,6 +19,12 @@ after k months of training):
   fineweb_rise    forgetting: FineWeb-Edu val loss at the end minus at the start
   fineweb_rise_m3 the same after 3 of the 4 months (before a late rise that some
                   B and C seeds show in the last month)
+  fineweb_end_m3, fineweb_end
+                  FineWeb-Edu loss itself after 3 and 4 months (a model that
+                  starts lower has further to rise, so rises alone flatter it)
+  late_rise       FineWeb-Edu loss at the end minus at mid-month 4
+  rewarm_share    share of the total FineWeb-Edu rise that happens in the first
+                  quarter of each month (re-warm to the peak rate, then decay)
   wiki_learning   learning: mean over months of L_i(0) - L_i(4), the drop in
                   loss on held-out Wikipedia articles over the whole phase
   month_forgetting
@@ -28,6 +37,9 @@ after k months of training):
                   TemporalWiki probe NLL change (unchanged facts, end minus start)
                   and drop of month i's changed facts during month i
   rel_lr          continual peak rate / the arm's pretraining peak rate
+  window_rise_median
+                  median over the 160 FineWeb-Edu windows of each window's rise
+                  (from fineweb160.json; absent if those files are missing)
 """
 import argparse
 import glob
@@ -50,9 +62,20 @@ STYLE = {"A": dict(color="#257de0", marker="o", ls="-"),
          "C": dict(color="#00b894", marker="^", ls=":")}
 TEXT, MUTED, GRID = "#1f1f1f", "#5c5c5c", "#e4e4e4"
 MAIN_LR, MAIN_REPLAY = 3e-4, 0.0
+CL_REPLAY_FIG = 0.25
+LATE_RISE = 0.05          # a late rise above this counts as one (nats)
 TEX_NAME = {k: v.replace("×", "$\\times$") for k, v in ARM_NAME.items()}
-LABEL_OFFSET = {"A": (-36, -3), "B": (8, -3), "C": (6, -10)}
-METRICS = ["pretrain_val", "fineweb_rise", "fineweb_rise_m3", "wiki_start", "wiki_learning", "month_forgetting", "month_specific",
+# Rate labels in the forgetting-vs-learning figure, offset per point (points) so none overlaps a line.
+LABEL_OFFSET = {("A", 1e-4): (6, -13), ("A", 3e-4): (3, 7), ("A", 6e-4): (5, 6), ("A", 1e-3): (-24, 5),
+                ("B", 1e-4): (6, -13), ("B", 3e-4): (8, -4), ("B", 1e-3): (6, 6),
+                ("C", 1e-4): (-26, -10), ("C", 3e-4): (7, 2), ("C", 1e-3): (6, -10)}
+
+
+def short_rate(lr):
+    m, e = f"{lr:.0e}".split("e")
+    return f"{m}e{int(e)}"
+METRICS = ["pretrain_val", "fineweb_rise", "fineweb_rise_m3", "fineweb_end_m3", "fineweb_end",
+           "late_rise", "rewarm_share", "wiki_end", "wiki_start", "wiki_learning", "month_forgetting", "month_specific",
            "probe_unchanged", "probe_changed_gain"]
 
 
@@ -68,6 +91,15 @@ def at_month(ev, k, spm):
 
 def wiki(r, months):
     return st.mean(r[f"val_{m}"] for m in months)
+
+
+def window_rise(run, init):
+    """Per-window FineWeb-Edu rise (end minus start) from src/fineweb_windows.py, if it was run."""
+    files = [os.path.join(p, "fineweb160.json") for p in (init, run)]
+    if not all(os.path.exists(f) for f in files):
+        return None
+    start, end = (json.load(open(f))["losses"] for f in files)
+    return [e - b for b, e in zip(start, end)]
 
 
 def run_metrics(path):
@@ -95,6 +127,12 @@ def run_metrics(path):
         "pretrain_val": first["val_fineweb"],
         "fineweb_rise": last["val_fineweb"] - first["val_fineweb"],
         "fineweb_rise_m3": at_month(ev, 3, spm)["val_fineweb"] - first["val_fineweb"],
+        "fineweb_end_m3": at_month(ev, 3, spm)["val_fineweb"],
+        "fineweb_end": last["val_fineweb"],
+        "late_rise": last["val_fineweb"] - next(r for r in ev if r["step"] >= 3 * spm + spm // 2)["val_fineweb"],
+        "rewarm_share": sum(next(r for r in ev if r["step"] > k * spm)["val_fineweb"]
+                            - at_month(ev, k, spm)["val_fineweb"] for k in range(n))
+                        / (last["val_fineweb"] - first["val_fineweb"]),
         "fineweb_rise_by_month": [at_month(ev, k, spm)["val_fineweb"] - first["val_fineweb"] for k in range(1, n + 1)],
         "wiki_start": wiki(first, months), "wiki_end": wiki(last, months),
         "wiki_learning": wiki(first, months) - wiki(last, months),
@@ -103,6 +141,7 @@ def run_metrics(path):
                                     for i, m in enumerate(months[:-1])),
         "probe_unchanged": st.mean(unchanged), "probe_changed_gain": st.mean(changed),
         "resid_rms_end": last.get("resid_rms"),
+        "window_rise": window_rise(path, os.path.join(os.path.dirname(path), os.path.basename(c["init"]))),
         "curve": [{"months_done": r["step"] / spm, "val_fineweb": r["val_fineweb"], "wiki": wiki(r, months)}
                   for r in ev],
     }
@@ -187,26 +226,41 @@ def figures(rows, out):
     fig.tight_layout()
     save(fig, "curves")
 
-    # 2. Forgetting against learning, seed 0: one line per arm through its rates,
-    #    hollow markers for replay.
-    sweep = [r for r in rows if r["seed"] == 0]
-    if len({r["lr"] for r in sweep}) > 1:
+    # 2. Forgetting against learning: one line per arm through its rates (mean
+    #    over seeds, bars = sd where there are several), hollow markers for replay.
+    def cond_means(arm, replay):
+        by = {}
+        for r in rows:
+            if r["arm"] == arm and r["replay"] == replay:
+                by.setdefault(r["lr"], []).append(r)
+        return [(lr, st.mean(x["wiki_learning"] for x in v), st.mean(x["fineweb_rise"] for x in v),
+                 st.stdev(x["wiki_learning"] for x in v) if len(v) > 1 else 0,
+                 st.stdev(x["fineweb_rise"] for x in v) if len(v) > 1 else 0, len(v))
+                for lr, v in sorted(by.items())]
+    if len({r["lr"] for r in rows if r["replay"] == 0}) > 1:
         fig, ax = plt.subplots(figsize=(4.8, 3.6))
+        nmax = 1
         for arm in "ABC":
-            s = STYLE[arm]
-            pts = sorted((r for r in sweep if r["arm"] == arm and r["replay"] == 0), key=lambda r: r["lr"])
+            s_ = STYLE[arm]
+            pts = cond_means(arm, 0.0)
             if pts:
-                ax.plot([r["wiki_learning"] for r in pts], [r["fineweb_rise"] for r in pts], color=s["color"],
-                        ls=s["ls"], lw=1.6, marker=s["marker"], ms=7, label=ARM_NAME[arm])
-                for r in pts:
-                    ax.annotate(f"{r['lr']:g}", (r["wiki_learning"], r["fineweb_rise"]), xytext=LABEL_OFFSET[arm],
-                                textcoords="offset points", color=MUTED, fontsize=7)
-            for r in (r for r in sweep if r["arm"] == arm and r["replay"] > 0):
-                ax.plot([r["wiki_learning"]], [r["fineweb_rise"]], ls="none", marker=s["marker"], ms=7,
-                        mfc="white", mec=s["color"], mew=1.6)
+                nmax = max([nmax] + [p[5] for p in pts])
+                ax.errorbar([p[1] for p in pts], [p[2] for p in pts], xerr=[p[3] for p in pts],
+                            yerr=[p[4] for p in pts], color=s_["color"], ls=s_["ls"], lw=1.6,
+                            marker=s_["marker"], ms=7, capsize=2, elinewidth=0.8, label=ARM_NAME[arm])
+                for p in pts:
+                    off = next((v for (a_, lr), v in LABEL_OFFSET.items() if a_ == arm and math.isclose(lr, p[0])),
+                               (8, -4))
+                    ax.annotate(short_rate(p[0]), (p[1], p[2]), xytext=off, textcoords="offset points",
+                                color=MUTED, fontsize=7)
+            for p in cond_means(arm, CL_REPLAY_FIG):
+                ax.errorbar([p[1]], [p[2]], xerr=[p[3]], yerr=[p[4]], ls="none", marker=s_["marker"], ms=7,
+                            mfc="white", mec=s_["color"], ecolor=s_["color"], mew=1.6, capsize=2, elinewidth=0.8)
         ax.plot([], [], ls="none", marker="o", ms=7, mfc="white", mec=MUTED, mew=1.6, label="25% replay, 3e-4")
         style_axes(ax, "Learning: drop in held-out Wikipedia loss", "Forgetting: rise in FineWeb-Edu loss")
-        ax.set_title("Forgetting vs learning, peak rates labeled (seed 0)", color=TEXT, fontsize=10, loc="left")
+        nmin = min(p[5] for arm in "ABC" for rp in (0.0, CL_REPLAY_FIG) for p in cond_means(arm, rp))
+        seeds = f"mean of {nmax} seeds" if nmin == nmax else f"mean of {nmin}-{nmax} seeds"
+        ax.set_title(f"Forgetting vs learning, peak rates labeled ({seeds})", color=TEXT, fontsize=10, loc="left")
         ax.legend(frameon=False, fontsize=8, labelcolor=TEXT)
         save(fig, "tradeoff")
 
@@ -260,9 +314,28 @@ def tables(summary, out):
     with open(os.path.join(out, "results.tex"), "w") as f:
         f.write("\n".join(lines))
 
+    ends = [("fineweb_end_m3", "FineWeb-Edu, 3 mo."), ("fineweb_end", "FineWeb-Edu, 4 mo."),
+            ("wiki_end", "Wikipedia, 4 mo.")]
     lines = ["% Generated by src/analyze.py; do not edit by hand.",
-             "\\begin{tabular}{lrrrcrr}", "\\toprule",
-             "Arm & Peak rate & Rel.\\ rate & Replay & Seeds & Forgetting & Learning \\\\", "\\midrule"]
+             "\\begin{tabular}{lrrr}", "\\toprule",
+             "Arm & " + " & ".join(c[1] for c in ends) + " \\\\", "\\midrule"]
+    for arm in "ABC":
+        k = f"{arm}|lr{MAIN_LR:g}|rp{MAIN_REPLAY:g}"
+        if k in summary:
+            lines.append(f"{TEX_NAME[arm]} & " + " & ".join(cell(summary[k][c]) for c, _ in ends) + " \\\\")
+    lines += ["\\bottomrule", "\\end{tabular}", ""]
+    with open(os.path.join(out, "ends.tex"), "w") as f:
+        f.write("\n".join(lines))
+
+    ns = {s_["fineweb_rise"]["n"] for s_ in summary.values()}
+    seeds_col = len(ns) > 1  # a Seeds column only while conditions differ in their number of seeds
+    lines = ["% Generated by src/analyze.py; do not edit by hand.",
+             "\\begin{tabular}{lrrr" + ("c" if seeds_col else "") + "rrr}", "\\toprule",
+             " & & & & " + ("& " if seeds_col else "")
+             + "\\multicolumn{2}{c}{Forgetting} & \\\\",
+             "\\cmidrule(lr){" + ("6-7" if seeds_col else "5-6") + "}",
+             "Arm & Peak rate & Rel.\\ rate & Replay & " + ("Seeds & " if seeds_col else "")
+             + "3 mo. & 4 mo. & Learning \\\\", "\\midrule"]
     prev = None
     for k, s in sorted(summary.items(), key=lambda kv: (kv[1]["arm"], kv[1]["replay"], kv[1]["lr"])):
         if prev and prev != s["arm"]:
@@ -270,19 +343,84 @@ def tables(summary, out):
         prev = s["arm"]
         rel = s["rel_lr"]
         frac = f"1/{round(1 / rel)}" if abs(1 / rel - round(1 / rel)) < 1e-6 else f"{rel:.2f}"
-        lines.append(f"{s['arm']} & {s['lr']:g} & {frac} & {s['replay']:g} & {s['fineweb_rise']['n']} & "
-                     f"{cell(s['fineweb_rise'])} & {cell(s['wiki_learning'])} \\\\")
+        lines.append(f"{s['arm']} & ${tex_rate(s['lr'])}$ & {frac} & {s['replay']:g} & "
+                     + (f"{s['fineweb_rise']['n']} & " if seeds_col else "")
+                     + f"{cell(s['fineweb_rise_m3'])} & {cell(s['fineweb_rise'])} & {cell(s['wiki_learning'])} \\\\")
     lines += ["\\bottomrule", "\\end{tabular}", ""]
     with open(os.path.join(out, "sweep.tex"), "w") as f:
         f.write("\n".join(lines))
 
 
-def paired(rows, a, b, lr_a=MAIN_LR, lr_b=MAIN_LR, key="fineweb_rise"):
-    """Per-seed differences b - a for runs with no replay."""
+def paired(rows, a, b, lr_a=MAIN_LR, lr_b=MAIN_LR, key="fineweb_rise", replay=0.0):
+    """Per-seed differences b - a (no replay unless replay is given)."""
     pick = lambda arm, lr: {r["seed"]: r[key] for r in rows
-                            if r["arm"] == arm and math.isclose(r["lr"], lr) and r["replay"] == 0}
+                            if r["arm"] == arm and math.isclose(r["lr"], lr) and r["replay"] == replay}
     ra, rb = pick(a, lr_a), pick(b, lr_b)
     return {s: rb[s] - ra[s] for s in sorted(set(ra) & set(rb))}
+
+
+def tex_rate(lr):
+    m, e = f"{lr:.0e}".split("e")
+    return f"10^{{{int(e)}}}" if m == "1" else f"{m}\\times10^{{{int(e)}}}"
+
+
+def gpu_hours(runs_dir):
+    """GPU time of the training steps of every reported run (pretraining, rate check, continual),
+    from each step's logged throughput; evaluation time is not included."""
+    total = 0.0
+    for d in sorted(glob.glob(os.path.join(runs_dir, "*"))):
+        name = os.path.basename(d)
+        if not (name.startswith(("lr-", "cl-")) or name.split("-")[0] in ("A", "B", "C")):
+            continue
+        log, cfg = os.path.join(d, "log.jsonl"), os.path.join(d, "config.json")
+        if not (os.path.exists(log) and os.path.exists(cfg)):
+            continue
+        bt = json.load(open(cfg))["batch_tokens"]
+        steps = {}
+        for line in open(log):
+            r = json.loads(line)
+            if "eval" not in r and r.get("tok_per_s"):
+                steps[r["step"]] = bt / r["tok_per_s"]  # a resumed run may repeat a step; keep the last
+        total += sum(steps.values()) / 3600
+    return total
+
+
+def matchings(rows, out):
+    """A against B under the ways of matching their continual rates (LaTeX table)."""
+    def cond(arm, lr):
+        return [r for r in rows if r["arm"] == arm and math.isclose(r["lr"], lr) and r["replay"] == 0]
+
+    def m(rs, key):
+        return f"{st.mean(r[key] for r in rs):.2f}"
+
+    best = {}
+    for arm in "AB":
+        lrs = sorted({r["lr"] for r in rows if r["arm"] == arm and r["replay"] == 0})
+        best[arm] = max(lrs, key=lambda lr: st.mean(r["wiki_learning"] for r in cond(arm, lr)))
+    spec = [("Same rate", 1e-4, 1e-4), ("Same rate", MAIN_LR, MAIN_LR),
+            ("Same rate", 1e-3, 1e-3), ("Same fraction of peak", 6e-4, MAIN_LR),
+            ("Same learning", MAIN_LR, 1e-4)]
+    lines = ["% Generated by src/analyze.py; do not edit by hand.",
+             "\\begin{tabular}{lcccccc}", "\\toprule",
+             " & \\multicolumn{2}{c}{Peak rate} & \\multicolumn{2}{c}{Forgetting, 3 / 4 mo.} & Learning & "
+             "B $-$ A, 4 mo. \\\\",
+             "\\cmidrule(lr){2-3} \\cmidrule(lr){4-5}",
+             "Matching & A & B & A & B & A / B & by seed \\\\", "\\midrule"]
+    for label, la, lb in spec:
+        ra, rb = cond("A", la), cond("B", lb)
+        if not ra or not rb:
+            continue
+        if la == lb == best["A"] == best["B"]:
+            label += "$^*$"
+        d = paired(rows, "A", "B", la, lb)
+        lines.append(f"{label} & ${tex_rate(la)}$ & ${tex_rate(lb)}$ & "
+                     f"{m(ra, 'fineweb_rise_m3')} / {m(ra, 'fineweb_rise')} & "
+                     f"{m(rb, 'fineweb_rise_m3')} / {m(rb, 'fineweb_rise')} & "
+                     f"{m(ra, 'wiki_learning')} / {m(rb, 'wiki_learning')} & "
+                     + ", ".join(signed(v) for v in d.values()).replace("-", "$-$") + " \\\\")
+    lines += ["\\bottomrule", "\\end{tabular}", ""]
+    with open(os.path.join(out, "matchings.tex"), "w") as f:
+        f.write("\n".join(lines))
 
 
 def signed(v):
@@ -290,7 +428,7 @@ def signed(v):
     return "0.00" if t in ("+0.00", "-0.00") else t
 
 
-def numbers(rows, summary, out):
+def numbers(rows, summary, out, runs_dir):
     """LaTeX macros for every number the text quotes, so text and data stay in step."""
     macros = {}
     lr_word = {1e-4: "Low", 3e-4: "Main", 6e-4: "Quarter", 1e-3: "High"}
@@ -320,9 +458,105 @@ def numbers(rows, summary, out):
             macros[f"Spec{v['arm']}"] = f"{v['month_specific']['mean']:.2f}"
             macros[f"MonthForget{v['arm']}"] = f"{v['month_forgetting']['mean']:+.3f}"
             macros[f"ProbeGain{v['arm']}"] = f"{v['probe_changed_gain']['mean']:+.3f}"
+    for k, s_ in summary.items():
+        word = next((w for lr, w in lr_word.items() if math.isclose(lr, s_["lr"])), None)
+        if word is None:
+            continue
+        tag = s_["arm"] + ("Replay" if s_["replay"] else word)
+        for m, short in [("fineweb_end_m3", "EndThree"), ("fineweb_end", "End"), ("wiki_end", "WikiEnd"),
+                         ("late_rise", "Late")]:
+            macros[f"{short}{tag}"] = f"{s_[m]['mean']:.2f}"
+        macros[f"RewarmShare{tag}"] = f"{100 * s_['rewarm_share']['mean']:.0f}"
+        macros[f"Seeds{tag}"] = str(s_["fineweb_rise"]["n"])
+    for arm in "ABC":
+        conds = [v for v in summary.values() if v["arm"] == arm and v["replay"] == 0]
+        if conds:
+            best = max(conds, key=lambda v: v["wiki_learning"]["mean"])
+            macros[f"BestLr{arm}"] = f"{best['lr']:g}"
+            macros[f"RiseThreeBest{arm}"] = f"{best['fineweb_rise_m3']['mean']:.2f}"
+            macros[f"LearnBest{arm}"] = f"{best['wiki_learning']['mean']:.2f}"
+        runs = [r for r in rows if r["arm"] == arm and r["replay"] == 0]
+        macros[f"LateCount{arm}"] = f"{sum(r['late_rise'] > LATE_RISE for r in runs)} of {len(runs)}"
+        late = sorted((r for r in runs if r["late_rise"] > LATE_RISE), key=lambda r: -r["late_rise"])
+        if late:
+            macros[f"LateMax{arm}"] = f"{late[0]['late_rise']:.2f}"
+            macros[f"LateMaxSeed{arm}"] = str(late[0]["seed"])
+            macros[f"LateRuns{arm}"] = ", ".join(f"seed {r['seed']} at ${tex_rate(r['lr'])}$ ({r['late_rise']:.2f})"
+                                                 for r in sorted(late, key=lambda r: (r["seed"], r["lr"])))
+
+    # Same peak rate, every condition A and B share: in how many seed pairs does B forget / learn more?
+    conds = sorted({(r["lr"], r["replay"]) for r in rows if r["arm"] == "A"}
+                   & {(r["lr"], r["replay"]) for r in rows if r["arm"] == "B"})
+    for key, name in (("fineweb_rise", "BForgetsMore"), ("fineweb_rise_m3", "BForgetsMoreThree"),
+                      ("wiki_learning", "BLearnsMore")):
+        d = [v for lr, rp in conds for v in paired(rows, "A", "B", lr, lr, key, rp).values()]
+        macros[f"Count{name}"] = f"{sum(v > 0 for v in d)} of {len(d)}"
+    for word, lr in (("Low", 1e-4), ("High", 1e-3)):
+        for name, (a, b) in {"BminusA": ("A", "B"), "CminusB": ("B", "C")}.items():
+            for key, suffix in (("fineweb_rise", ""), ("fineweb_rise_m3", "Three"), ("wiki_learning", "Learn")):
+                d = paired(rows, a, b, lr, lr, key)
+                if d:
+                    macros[f"Diff{name}{word}{suffix}"] = ", ".join(signed(v) for v in d.values())
+    for name, (a, b) in {"BminusA": ("A", "B"), "CminusB": ("B", "C")}.items():
+        for key, suffix in (("fineweb_rise", ""), ("wiki_learning", "Learn")):
+            d = paired(rows, a, b, key=key, replay=CL_REPLAY_FIG)
+            if d:
+                macros[f"Diff{name}Replay{suffix}"] = ", ".join(signed(v) for v in d.values())
+    # B against C by the loss itself: in how many seed pairs does C end lower on FineWeb-Edu?
+    conds_bc = sorted({(r["lr"], r["replay"]) for r in rows if r["arm"] == "B"}
+                      & {(r["lr"], r["replay"]) for r in rows if r["arm"] == "C"})
+    for key, name, sign in (("fineweb_end", "CEndsBelowB", -1), ("wiki_end", "CWikiBelowB", -1),
+                            ("fineweb_rise", "CRisesMoreThanB", 1),
+                            ("fineweb_rise_m3", "CRisesMoreThanBThree", 1)):
+        d = [v for lr, rp in conds_bc for v in paired(rows, "B", "C", lr, lr, key, rp).values()]
+        macros[f"Count{name}"] = f"{sum(sign * v > 0 for v in d)} of {len(d)}"
+    # Matched learning: B at 1e-4 against A at 3e-4 (B learns about as much as A at the main rate)
+    for key, suffix in (("fineweb_rise", ""), ("fineweb_rise_m3", "Three"), ("wiki_learning", "Learn")):
+        d = paired(rows, "A", "B", lr_a=MAIN_LR, lr_b=1e-4, key=key)
+        if d:
+            macros[f"DiffBLowMinusAMain{suffix}"] = ", ".join(signed(v) for v in d.values())
+            macros[f"DiffBLowMinusAMain{suffix}Mean"] = signed(st.mean(d.values()))
+    # Replay: share of the forgetting removed, per arm and seed; seeds where learning went up
+    cuts, ups = [], []
+    for arm in "ABC":
+        main_ = {r["seed"]: r for r in rows if r["arm"] == arm and math.isclose(r["lr"], MAIN_LR) and r["replay"] == 0}
+        rep = {r["seed"]: r for r in rows if r["arm"] == arm and math.isclose(r["lr"], MAIN_LR)
+               and r["replay"] == CL_REPLAY_FIG}
+        for sd in sorted(set(main_) & set(rep)):
+            cuts.append(1 - rep[sd]["fineweb_rise"] / main_[sd]["fineweb_rise"])
+            ups.append(rep[sd]["wiki_learning"] > main_[sd]["wiki_learning"])
+    if cuts:
+        macros["ReplayCutMin"] = f"{100 * min(cuts):.0f}"
+        macros["ReplayCutMax"] = f"{100 * max(cuts):.0f}"
+        macros["CountReplayLearnsMore"] = f"{sum(ups)} of {len(ups)}"
+    # Late rise, window by window: each late-rise run against the seed of the same arm and rate with the
+    # smallest late rise, if that seed has none. If the median window moves about as much as the mean,
+    # the extra rise is spread over the windows rather than carried by a few.
+    med_shift, mean_shift = [], []
+    for r in sorted(rows, key=lambda r: (r["arm"], r["lr"], r["seed"])):
+        if r["replay"] or r["late_rise"] <= LATE_RISE or not r.get("window_rise"):
+            continue
+        peers = [q for q in rows if q["arm"] == r["arm"] and math.isclose(q["lr"], r["lr"]) and q["replay"] == 0
+                 and q["late_rise"] <= LATE_RISE and q.get("window_rise")]
+        if not peers:
+            continue
+        q = min(peers, key=lambda q: q["late_rise"])
+        med_shift.append(st.median(r["window_rise"]) - st.median(q["window_rise"]))
+        mean_shift.append(st.mean(r["window_rise"]) - st.mean(q["window_rise"]))
+        if r["arm"] == "B" and math.isclose(r["lr"], MAIN_LR):
+            macros["WinMedLateB"] = f"{st.median(r['window_rise']):.2f}"
+            macros["WinMedPeerB"] = f"{st.median(q['window_rise']):.2f}"
+            macros["WinPeerSeedB"] = str(q["seed"])
+    if med_shift:
+        macros["WinPairs"] = str(len(med_shift))
+        macros["WinMedShifts"] = f"{min(med_shift):.2f}\\textendash{{}}{max(med_shift):.2f}"
+        macros["WinMeanShifts"] = f"{min(mean_shift):.2f}\\textendash{{}}{max(mean_shift):.2f}"
+    macros["GpuDays"] = f"{gpu_hours(runs_dir) / 24:.1f}"
     lines = ["% Generated by src/analyze.py; do not edit by hand."]
     # A typeset minus sign, not a hyphen.
-    lines += [f"\\newcommand{{\\n{k}}}{{{v.replace('-', '$-$')}}}" for k, v in sorted(macros.items())]
+    # (Values that already hold math, such as rates, set their own signs.)
+    lines += [f"\\newcommand{{\\n{k}}}{{{v if '$' in v else v.replace('-', '$-$')}}}"
+              for k, v in sorted(macros.items())]
     with open(os.path.join(out, "numbers.tex"), "w") as f:
         f.write("\n".join(lines) + "\n")
     return macros
@@ -348,12 +582,15 @@ def main():
         os.makedirs(a.out, exist_ok=True)
         figures(rows, a.out)
         tables(summary, a.out)
-        macros = numbers(rows, summary, a.out)
+        matchings(rows, a.out)
+        macros = numbers(rows, summary, a.out, a.runs)
         for name in ("BminusA", "CminusB", "CminusA"):
             if f"Diff{name}" in macros:
                 print(f"paired {name} at 3e-4: {macros[f'Diff{name}']}")
     with open(os.path.join(a.runs, "analysis.json"), "w") as f:
-        json.dump({"runs": [{k: v for k, v in r.items() if k != "curve"} for r in rows], "summary": summary},
+        json.dump({"runs": [{k: v for k, v in r.items() if k not in ("curve", "window_rise")}
+                            | ({"window_rise_median": st.median(r["window_rise"])} if r.get("window_rise") else {})
+                            for r in rows], "summary": summary},
                   f, indent=2)
     print(f"{len(rows)} finished continual runs")
 
