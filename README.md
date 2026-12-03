@@ -1,8 +1,9 @@
 # Do Looped Transformers Forget More?
 
 Code, training logs and results for a study of catastrophic forgetting in
-looped (weight-shared) transformers under continual pretraining. The paper is
-forthcoming; a link will be added here.
+looped (weight-shared) transformers under continual pretraining. The paper and
+the weights of all 48 models are on Zenodo:
+https://doi.org/10.5281/zenodo.24766447
 
 A looped transformer runs the same stack of layers several times per forward
 pass, so it gets the depth of a large model from the parameters of a small one.
