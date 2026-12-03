@@ -469,7 +469,7 @@ def numbers(rows, summary, out, runs_dir, extra=None):
         tag = s_["arm"] + ("Replay" if s_["replay"] else word)
         for m, short in [("fineweb_end_m3", "EndThree"), ("fineweb_end", "End"), ("wiki_end", "WikiEnd"),
                          ("late_rise", "Late")]:
-            macros[f"{short}{tag}"] = f"{s_[m]['mean']:.2f}"
+            macros[f"{short}{tag}"] = f"{s_[m]['mean']:.{2 if short == 'Late' else 3}f}"
         macros[f"RewarmShare{tag}"] = f"{100 * s_['rewarm_share']['mean']:.0f}"
         macros[f"Seeds{tag}"] = str(s_["fineweb_rise"]["n"])
     for arm in "ABC":
